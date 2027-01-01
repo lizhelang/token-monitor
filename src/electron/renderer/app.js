@@ -4898,8 +4898,15 @@ const limitWindowsView = window.TokenMonitorLimitWindowsView.createLimitWindowsV
   antigravityAccounts: {
     control: antigravityAccountControl,
     matchesActive: (provider) => provider.accountKey === legacyAccountOwners.antigravity.cli.activeAccountKey,
-    switchTarget: (provider) => legacyAccountOwners.antigravity.cli.accounts
-      .find((account) => account.enabled && account.accountKey === provider.accountKey)
+    switchTarget: (provider) => {
+      if (state.appInfo?.platform === 'darwin' && ['auto', 'oauth'].includes(state.settings?.antigravityQuotaSource)) {
+        const linked = state.settings.antigravityManagedAccounts?.find(account =>
+          account.enabled && account.source !== 'remote' && account.accountKey === provider.accountKey);
+        if (linked) return { ...linked, id: 'desktop:' + linked.id };
+      }
+      return legacyAccountOwners.antigravity.cli.accounts
+        .find(account => account.enabled && account.accountKey === provider.accountKey);
+    }
   },
   codexAccounts: {
     matchesActive: (provider) => codexActiveAccountMatchesProvider(provider),

@@ -240,6 +240,13 @@ function createAntigravityCliAccountService({ homes, loginStore = createCliCrede
       homes.setEnabled(email, enabled);
       return stateFor(await liveEmail());
     }),
+    // Serialize desktop selection with saved CLI changes and quota probes.
+    switchDesktop: (/** @type {string} */ email) => run(async () => {
+      await stopProbes();
+      const selected = await require('./sessionSelector').selectExistingSession(email);
+      if (!selected?.ok || selected.email !== email) throw credentialError('cliLoginChanged');
+      return stateFor(email);
+    }),
     switchTo: (/** @type {string} */ id) => run(() => switchLogin(id))
   };
 }

@@ -13,7 +13,7 @@ const { accountId } = require('./cliHomes');
  * The one lane for CLI account changes from the main window, tray, Edge Dock
  * and Notch. The other surfaces paint synchronously, so it keeps the last state.
  * @param {{getService: () => Service, getQuotaSource: () => unknown,
- *   getLinkedAccounts: () => { accountEmail: string, enabled?: boolean }[],
+ *   getLinkedAccounts: () => { id?: string, accountEmail: string, enabled?: boolean, source?: string }[],
  *   queueLimitInvalidation: (scope: {provider: string, source?: string, accountKey?: string}, reason: string,
  *     options?: {clear?: boolean, refresh?: boolean}) => Promise<unknown>,
  *   onChange?: (state: CliState) => void}} options
@@ -26,14 +26,16 @@ function createCliAccounts({ getService, getQuotaSource, getLinkedAccounts, queu
 
   const quotaSource = () => normalizeAntigravityQuotaSource(getQuotaSource());
 
+  const desktopEnabled = () => process.platform === 'darwin' && quotaSource() !== 'cli'
+    && getLinkedAccounts().some(account => account.enabled && account.source !== 'remote' && account.id);
+
   /** @param {Awaited<ReturnType<Service['state']>>} result */
   function remember(result) {
     if (!('accounts' in result)) return;
     const { accounts, activeId, activeEmail, activeAccountKey } = result;
-    // Without a saved account there is nothing to switch to, and background
-    // reads stop looking at the live login, so its identity would go stale.
+    // Linked desktop sessions can switch even without saved CLI profiles.
     /** @type {CliState} */
-    const next = accounts.length ? { ok: true, accounts, activeId, activeEmail, activeAccountKey } : nothingSaved;
+    const next = accounts.length || desktopEnabled() ? { ok: true, accounts, activeId, activeEmail, activeAccountKey } : nothingSaved;
     if (JSON.stringify(next) === JSON.stringify(current)) return;
     current = next;
     onChange?.(next);
@@ -41,7 +43,7 @@ function createCliAccounts({ getService, getQuotaSource, getLinkedAccounts, queu
 
   async function state(savedOnly = false) {
     const read = ++latest;
-    const result = await getService().state(savedOnly);
+    const result = await getService().state(savedOnly && !desktopEnabled());
     // A newer read or change may already have replaced the login this one saw.
     if (read === latest) remember(result);
     return result;
@@ -98,7 +100,16 @@ function createCliAccounts({ getService, getQuotaSource, getLinkedAccounts, queu
       return publish(await getService().addAccount(onUrl));
     },
     cancelLogin: () => getService().cancelLogin(),
-    switchTo: async (/** @type {string} */ id) => publish(await getService().switchTo(id)),
+    async switchTo(/** @type {string} */ id) {
+      if (typeof id !== 'string') return { ok: false, errorCode: 'cliAccountMissing' };
+      if (!id.startsWith('desktop:')) return publish(await getService().switchTo(id));
+      const target = getLinkedAccounts().find(account => account.id === id.slice(8)
+        && account.enabled && account.source !== 'remote');
+      if (process.platform !== 'darwin' || quotaSource() === 'cli' || !target) {
+        return { ok: false, errorCode: 'cliAccountMissing' };
+      }
+      return publish(await getService().switchDesktop(target.accountEmail));
+    },
     remove: (/** @type {string} */ id) => changeSaved(id, () => getService().remove(id)),
     setEnabled: (/** @type {string} */ id, /** @type {boolean} */ enabled) =>
       changeSaved(id, () => getService().setEnabled(id, enabled))
